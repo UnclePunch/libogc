@@ -45,7 +45,7 @@ distribution.
 #include <gcutil.h>
 #include <time.h>
 #include <ogc/lwp_queue.h>
-#include "gx_struct.h"
+// #include "gx_struct.h"
 
 #define SYS_BASE_CACHED					(0x80000000)
 #define SYS_BASE_UNCACHED				(0xC0000000)
@@ -265,16 +265,6 @@ struct _sys_resetinfo {
 \return none
 */
 void SYS_Init(void);
-
-
-/*!
- * \fn void* SYS_AllocateFramebuffer(GXRModeObj *rmode)
- * \brief Allocate cacheline aligned memory for the external framebuffer based on the rendermode object.
- * \param[in] rmode pointer to the video/render mode configuration
- *
- * \return pointer to the framebuffer's startaddress. <b><i>NOTE:</i></b> Address returned is aligned to a 32byte boundery!
- */
-void* SYS_AllocateFramebuffer(GXRModeObj *rmode);
 
 
 void SYS_ProtectRange(u32 chan,void *addr,u32 bytes,u32 cntrl);

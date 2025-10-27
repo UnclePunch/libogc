@@ -27,19 +27,22 @@ distribution.
 
 #if defined(HW_RVL)
 
+#define MAX_IP_RETRIES 100
+#define MAX_INIT_RETRIES 32
 
-#define MAX_IP_RETRIES		100
-#define MAX_INIT_RETRIES	32
-
-//#define DEBUG_NET
+// #define DEBUG_NET
 
 #ifdef DEBUG_NET
-#define debug_printf(fmt, args...) \
-	do { \
+#define debug_printf(fmt, args...)                                     \
+	do                                                                 \
+	{                                                                  \
 		fprintf(stderr, "%s:%d:" fmt, __FUNCTION__, __LINE__, ##args); \
 	} while (0)
 #else
-#define debug_printf(fmt, args...) do { } while (0)
+#define debug_printf(fmt, args...) \
+	do                             \
+	{                              \
+	} while (0)
 #endif // DEBUG_NET
 
 #include <stdio.h>
@@ -53,27 +56,31 @@ distribution.
 
 #include "ipc.h"
 #include "processor.h"
+#include "cache.h"
 #include "network.h"
 #include "ogcsys.h"
 #include "lwp_heap.h"
 
-#define NET_HEAP_SIZE				64*1024
+#include "revolution/OS.h"
 
-#define IOS_O_NONBLOCK				0x04			//(O_NONBLOCK >> 16) - it's in octal representation, so this shift leads to 0 and hence nonblocking sockets didn't work. changed it to the right value.
+#define NET_HEAP_SIZE 64 * 1024
 
-#define IOCTL_NWC24_STARTUP			0x06
+#define IOS_O_NONBLOCK 0x04 //(O_NONBLOCK >> 16) - it's in octal representation, so this shift leads to 0 and hence nonblocking sockets didn't work. changed it to the right value.
 
-#define IOCTL_NCD_SETIFCONFIG3		0x03
-#define IOCTL_NCD_SETIFCONFIG4		0x04
-#define IOCTL_NCD_GETLINKSTATUS		0x07
-#define IOCTLV_NCD_GETMACADDRESS    0x08
+#define IOCTL_NWC24_STARTUP 0x06
 
-#define NET_UNKNOWN_ERROR_OFFSET	-10000
+#define IOCTL_NCD_SETIFCONFIG3 0x03
+#define IOCTL_NCD_SETIFCONFIG4 0x04
+#define IOCTL_NCD_GETLINKSTATUS 0x07
+#define IOCTLV_NCD_GETMACADDRESS 0x08
+
+#define NET_UNKNOWN_ERROR_OFFSET -10000
 
 #define IOCTLV_SO_GETINTERFACEOPT_LEVEL 0x0000FFFE;
 
-enum {
-	IOCTL_SO_ACCEPT	= 1,
+enum
+{
+	IOCTL_SO_ACCEPT = 1,
 	IOCTL_SO_BIND,
 	IOCTL_SO_CLOSE,
 	IOCTL_SO_CONNECT,
@@ -83,87 +90,95 @@ enum {
 	IOCTL_SO_GETSOCKOPT,  // todo    8
 	IOCTL_SO_SETSOCKOPT,
 	IOCTL_SO_LISTEN,
-	IOCTL_SO_POLL,        // todo    b
+	IOCTL_SO_POLL, // todo    b
 	IOCTLV_SO_RECVFROM,
 	IOCTLV_SO_SENDTO,
-	IOCTL_SO_SHUTDOWN,    // todo    e
+	IOCTL_SO_SHUTDOWN, // todo    e
 	IOCTL_SO_SOCKET,
 	IOCTL_SO_GETHOSTID,
 	IOCTL_SO_GETHOSTBYNAME,
-	IOCTL_SO_GETHOSTBYADDR,// todo
-	IOCTLV_SO_GETNAMEINFO, // todo   13
-	IOCTL_SO_UNK14,        // todo
-	IOCTL_SO_INETATON,     // todo
-	IOCTL_SO_INETPTON,     // todo
-	IOCTL_SO_INETNTOP,     // todo
-	IOCTLV_SO_GETADDRINFO, // todo
-	IOCTL_SO_SOCKATMARK,   // todo
-	IOCTLV_SO_UNK1A,       // todo
-	IOCTLV_SO_UNK1B,       // todo
+	IOCTL_SO_GETHOSTBYADDR, // todo
+	IOCTLV_SO_GETNAMEINFO,	// todo   13
+	IOCTL_SO_UNK14,			// todo
+	IOCTL_SO_INETATON,		// todo
+	IOCTL_SO_INETPTON,		// todo
+	IOCTL_SO_INETNTOP,		// todo
+	IOCTLV_SO_GETADDRINFO,	// todo
+	IOCTL_SO_SOCKATMARK,	// todo
+	IOCTLV_SO_UNK1A,		// todo
+	IOCTLV_SO_UNK1B,		// todo
 	IOCTLV_SO_GETINTERFACEOPT,
-	IOCTLV_SO_SETINTERFACEOPT, // todo
-	IOCTL_SO_SETINTERFACE,     // todo
-	IOCTL_SO_STARTUP,           // 0x1f
-	IOCTL_SO_ICMPSOCKET =	0x30, // todo
-	IOCTLV_SO_ICMPPING,         // todo
-	IOCTL_SO_ICMPCANCEL,        // todo
-	IOCTL_SO_ICMPCLOSE          // todo
+	IOCTLV_SO_SETINTERFACEOPT,	// todo
+	IOCTL_SO_SETINTERFACE,		// todo
+	IOCTL_SO_STARTUP,			// 0x1f
+	IOCTL_SO_ICMPSOCKET = 0x30, // todo
+	IOCTLV_SO_ICMPPING,			// todo
+	IOCTL_SO_ICMPCANCEL,		// todo
+	IOCTL_SO_ICMPCLOSE			// todo
 };
 
-enum {
-	SO_GETINTERFACEOPT_MAC 			= 0x1004,
-	SO_GETINTERFACEOPT_LINKSTATE 	= 0x1005,
-	SO_GETINTERFACEOPT_IPCONFIG		= 0x4003,
+enum
+{
+	SO_GETINTERFACEOPT_MAC = 0x1004,
+	SO_GETINTERFACEOPT_LINKSTATE = 0x1005,
+	SO_GETINTERFACEOPT_IPCONFIG = 0x4003,
 	SO_GETINTERFACEOPT_ROUTING_SIZE = 0x4005,
-	SO_GETINTERFACEOPT_ROUTING		= 0x4006,
+	SO_GETINTERFACEOPT_ROUTING = 0x4006,
 };
 
-//wii doesn't have, or use, sin_zero in sockaddr_in and all communications assumes its not there
-//bsd sockets does have it, so we ignore it. the struct is directly compatible with bsd sockets normally
-struct wii_sockaddr_in{
+// wii doesn't have, or use, sin_zero in sockaddr_in and all communications assumes its not there
+// bsd sockets does have it, so we ignore it. the struct is directly compatible with bsd sockets normally
+struct wii_sockaddr_in
+{
 	u8 sin_len;
 	u8 sin_family;
 	u16 sin_port;
 	u32 sin_addr;
 };
 
-struct init_data {
+struct init_data
+{
 	u32 state;
 	s32 fd;
 	s32 prevres;
 	s32 result;
-	syswd_t alarm;
+	OSAlarm alarm;
 	u32 retries;
 	netcallback cb;
 	void *usrdata;
 	u8 *buf;
 };
 
-struct init_default_cb {
-	lwpq_t queue;
+struct init_default_cb
+{
+	OSThreadQueue queue;
 	s32 result;
 };
 
-struct bind_params {
+struct bind_params
+{
 	u32 socket;
 	u32 has_name;
 	u8 name[28];
 };
 
-struct connect_params {
+struct connect_params
+{
 	u32 socket;
 	u32 has_addr;
 	u8 addr[28];
 };
 
-struct sendto_params {
+struct sendto_params
+{
 	u32 socket;
 	u32 flags;
 	u32 has_destaddr;
 	u8 destaddr[28];
 };
 
-struct setsockopt_params {
+struct setsockopt_params
+{
 	u32 socket;
 	u32 level;
 	u32 optname;
@@ -171,18 +186,21 @@ struct setsockopt_params {
 	u8 optval[20];
 };
 
-struct getinterfaceopt_params {
+struct getinterfaceopt_params
+{
 	u32 magic;
 	u32 option;
 };
 
-struct getinterfaceopt_ipconfig{
+struct getinterfaceopt_ipconfig
+{
 	u32 inet;
 	u32 subnetMask;
 	u32 broadcastIp;
 };
 
-struct getinterfaceopt_iproute{
+struct getinterfaceopt_iproute
+{
 	u32 destination;
 	u32 netmask;
 	u32 gateway;
@@ -194,98 +212,101 @@ struct getinterfaceopt_iproute{
 // I sense a pattern here...
 static u8 _net_error_code_map[] = {
 	0, // 0
- 	E2BIG,
- 	EACCES,
- 	EADDRINUSE,
- 	EADDRNOTAVAIL,
- 	EAFNOSUPPORT, // 5
+	E2BIG,
+	EACCES,
+	EADDRINUSE,
+	EADDRNOTAVAIL,
+	EAFNOSUPPORT, // 5
 	EAGAIN,
 	EALREADY,
 	EBADFD,
- 	EBADMSG,
- 	EBUSY, // 10
- 	ECANCELED,
- 	ECHILD,
- 	ECONNABORTED,
- 	ECONNREFUSED,
- 	ECONNRESET, // 15
- 	EDEADLK,
- 	EDESTADDRREQ,
- 	EDOM,
- 	EDQUOT,
- 	EEXIST, // 20
- 	EFAULT,
- 	EFBIG,
- 	EHOSTUNREACH,
- 	EIDRM,
- 	EILSEQ, // 25
+	EBADMSG,
+	EBUSY, // 10
+	ECANCELED,
+	ECHILD,
+	ECONNABORTED,
+	ECONNREFUSED,
+	ECONNRESET, // 15
+	EDEADLK,
+	EDESTADDRREQ,
+	EDOM,
+	EDQUOT,
+	EEXIST, // 20
+	EFAULT,
+	EFBIG,
+	EHOSTUNREACH,
+	EIDRM,
+	EILSEQ, // 25
 	EINPROGRESS,
- 	EINTR,
- 	EINVAL,
- 	EIO,
+	EINTR,
+	EINVAL,
+	EIO,
 	EISCONN, // 30
- 	EISDIR,
- 	ELOOP,
- 	EMFILE,
- 	EMLINK,
- 	EMSGSIZE, // 35
- 	EMULTIHOP,
- 	ENAMETOOLONG,
- 	ENETDOWN,
- 	ENETRESET,
- 	ENETUNREACH, // 40
- 	ENFILE,
- 	ENOBUFS,
- 	ENODATA,
- 	ENODEV,
- 	ENOENT, // 45
- 	ENOEXEC,
- 	ENOLCK,
- 	ENOLINK,
- 	ENOMEM,
- 	ENOMSG, // 50
- 	ENOPROTOOPT,
- 	ENOSPC,
- 	ENOSR,
- 	ENOSTR,
- 	ENOSYS, // 55
- 	ENOTCONN,
- 	ENOTDIR,
- 	ENOTEMPTY,
- 	ENOTSOCK,
- 	ENOTSUP, // 60
- 	ENOTTY,
- 	ENXIO,
- 	EOPNOTSUPP,
- 	EOVERFLOW,
- 	EPERM, // 65
- 	EPIPE,
- 	EPROTO,
- 	EPROTONOSUPPORT,
- 	EPROTOTYPE,
- 	ERANGE, // 70
- 	EROFS,
- 	ESPIPE,
- 	ESRCH,
- 	ESTALE,
- 	ETIME, // 75
- 	ETIMEDOUT,
+	EISDIR,
+	ELOOP,
+	EMFILE,
+	EMLINK,
+	EMSGSIZE, // 35
+	EMULTIHOP,
+	ENAMETOOLONG,
+	ENETDOWN,
+	ENETRESET,
+	ENETUNREACH, // 40
+	ENFILE,
+	ENOBUFS,
+	ENODATA,
+	ENODEV,
+	ENOENT, // 45
+	ENOEXEC,
+	ENOLCK,
+	ENOLINK,
+	ENOMEM,
+	ENOMSG, // 50
+	ENOPROTOOPT,
+	ENOSPC,
+	ENOSR,
+	ENOSTR,
+	ENOSYS, // 55
+	ENOTCONN,
+	ENOTDIR,
+	ENOTEMPTY,
+	ENOTSOCK,
+	ENOTSUP, // 60
+	ENOTTY,
+	ENXIO,
+	EOPNOTSUPP,
+	EOVERFLOW,
+	EPERM, // 65
+	EPIPE,
+	EPROTO,
+	EPROTONOSUPPORT,
+	EPROTOTYPE,
+	ERANGE, // 70
+	EROFS,
+	ESPIPE,
+	ESRCH,
+	ESTALE,
+	ETIME, // 75
+	ETIMEDOUT,
 };
 
-static const s32 maxblocksize = (NET_HEAP_SIZE/2);
+static const s32 maxblocksize = (NET_HEAP_SIZE / 2);
 static volatile bool _init_busy = false;
 static volatile bool _init_abort = false;
 static vs32 _last_init_result = -ENETDOWN;
 static s32 net_ip_top_fd = -1;
 static u8 __net_heap_inited = 0;
-static s32 __net_hid=-1;
+static s32 __net_hid = -1;
 static heap_cntrl __net_heap;
+struct init_data *net_init_data = 0;
 
 static char __manage_fs[] ATTRIBUTE_ALIGN(32) = "/dev/net/ncd/manage";
 static char __iptop_fs[] ATTRIBUTE_ALIGN(32) = "/dev/net/ip/top";
 static char __kd_fs[] ATTRIBUTE_ALIGN(32) = "/dev/net/kd/request";
 
-#define ROUNDDOWN32(v)				(((u32)(v)-0x1f)&~0x1f)
+extern void bp();
+
+#define ROUNDDOWN32(v) (((u32)(v) - 0x1f) & ~0x1f)
 
 static s32 NetCreateHeap(void)
 {
@@ -294,26 +315,26 @@ static s32 NetCreateHeap(void)
 
 	_CPU_ISR_Disable(level);
 
-	if(__net_heap_inited)
+	if (__net_heap_inited)
 	{
 		_CPU_ISR_Restore(level);
 		return IPC_OK;
 	}
 
-	net_heap_ptr = (void *)ROUNDDOWN32(((u32)SYS_GetArena2Hi() - NET_HEAP_SIZE));
-	if((u32)net_heap_ptr < (u32)SYS_GetArena2Lo())
+	net_heap_ptr = (void *)ROUNDDOWN32(((u32)OSGetMEM2ArenaHi() - NET_HEAP_SIZE));
+	if ((u32)net_heap_ptr < (u32)OSGetMEM2ArenaLo())
 	{
 		_CPU_ISR_Restore(level);
 		return IPC_ENOMEM;
 	}
-	SYS_SetArena2Hi(net_heap_ptr);
+	OSSetMEM2ArenaHi(net_heap_ptr);
 	__lwp_heap_init(&__net_heap, net_heap_ptr, NET_HEAP_SIZE, 32);
-	__net_heap_inited=1;
+	__net_heap_inited = 1;
 	_CPU_ISR_Restore(level);
 	return IPC_OK;
 }
 
-static void* net_malloc(u32 size)
+static void *net_malloc(u32 size)
 {
 	return __lwp_heap_allocate(&__net_heap, size);
 }
@@ -325,28 +346,30 @@ static BOOL net_free(void *ptr)
 
 static s32 _net_convert_error(s32 ios_retval)
 {
-//	return ios_retval;
-	if (ios_retval >= 0) return ios_retval;
-	if (ios_retval < -sizeof(_net_error_code_map)
-		|| !_net_error_code_map[-ios_retval])
-			return NET_UNKNOWN_ERROR_OFFSET + ios_retval;
+	//	return ios_retval;
+	if (ios_retval >= 0)
+		return ios_retval;
+	if (ios_retval < -sizeof(_net_error_code_map) || !_net_error_code_map[-ios_retval])
+		return NET_UNKNOWN_ERROR_OFFSET + ios_retval;
 	return -_net_error_code_map[-ios_retval];
 }
 
 u32 net_gethostip(void)
 {
-	u32 ip_addr=0;
+	u32 ip_addr = 0;
 	int retries;
 
-	if (net_ip_top_fd < 0) return 0;
-	for (retries=0, ip_addr=0; !ip_addr && retries < 5; retries++) {
+	if (net_ip_top_fd < 0)
+		return 0;
+	for (retries = 0, ip_addr = 0; !ip_addr && retries < 5; retries++)
+	{
 		ip_addr = IOS_Ioctl(net_ip_top_fd, IOCTL_SO_GETHOSTID, 0, 0, 0, 0);
 #ifdef DEBUG_NET
 		debug_printf(".");
 		fflush(stdout);
 #endif
 		if (!ip_addr)
-			usleep(100000);
+			OSSleepMilliseconds(100000);
 	}
 
 	return ip_addr;
@@ -354,47 +377,51 @@ u32 net_gethostip(void)
 
 static s32 net_init_chain(s32 result, void *usrdata);
 
-static void net_init_alarm(syswd_t alarm, void *cb_arg) {
+static void net_init_alarm(OSAlarm *alarm, OSContext *context)
+{
 	debug_printf("net_init alarm\n");
-	net_init_chain(0, cb_arg);
+	net_init_chain(0, net_init_data);
 }
 
-static s32 net_init_chain(s32 result, void *usrdata) {
-	struct init_data *data = (struct init_data *) usrdata;
-	struct timespec tb;
+static s32 net_init_chain(s32 result, void *usrdata)
+{
+	struct init_data *data = (struct init_data *)usrdata;
+	OSTime tb;
 
 	debug_printf("net_init chain entered: %u %d\n", data->state, result);
 
-	if (_init_abort) {
+	if (_init_abort)
+	{
 		data->state = 0xff;
 		goto error;
 	}
 
-	switch (data->state) {
+	switch (data->state)
+	{
 	case 0: // open manage fd
 		data->state = 1;
 		data->result = IOS_OpenAsync(__manage_fs, 0, net_init_chain, data);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			goto done;
 		}
 		return 0;
 
 	case 1: // get link status
-		if (result == IPC_ENOENT) {
+		if (result == IPC_ENOENT)
+		{
 			debug_printf("IPC_ENOENT, retrying...\n");
 			data->state = 0;
-			tb.tv_sec = 0;
-			tb.tv_nsec = 100000000;
-			data->result = SYS_SetAlarm(data->alarm, &tb, net_init_alarm, data);
-			if (data->result) {
-				debug_printf("error setting the alarm: %d\n", data->result);
-				goto done;
-			}
+			tb = OS_MSEC_TO_TICKS(100);
+			OSSetAlarm(&data->alarm, tb, net_init_alarm);
+			data->result = 0;
+
 			return 0;
 		}
 
-		if (result < 0) {
+		if (result < 0)
+		{
 			data->result = _net_convert_error(result);
 			debug_printf("error opening the manage fd: %d\n", data->result);
 			goto done;
@@ -403,7 +430,8 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		data->fd = result;
 		data->state = 2;
 		data->result = IOS_IoctlvFormatAsync(__net_hid, data->fd, IOCTL_NCD_GETLINKSTATUS, net_init_chain, data, ":d", data->buf, 0x20);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			data->state = 0xff;
 			if (IOS_CloseAsync(data->fd, net_init_chain, data) < 0)
@@ -415,14 +443,16 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		data->prevres = result;
 		data->state = 3;
 		data->result = IOS_CloseAsync(data->fd, net_init_chain, data);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			goto done;
 		}
 		return 0;
 
 	case 3: // open top fd
-		if (data->prevres < 0) {
+		if (data->prevres < 0)
+		{
 			data->result = _net_convert_error(data->prevres);
 			debug_printf("invalid link status %d\n", data->result);
 			goto done;
@@ -430,14 +460,16 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 
 		data->state = 4;
 		data->result = IOS_OpenAsync(__iptop_fs, 0, net_init_chain, data);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			goto done;
 		}
 		return 0;
 
 	case 4: // open request fd
-		if (result < 0) {
+		if (result < 0)
+		{
 			data->result = _net_convert_error(result);
 			debug_printf("error opening the top fd: %d\n", data->result);
 			goto done;
@@ -446,7 +478,8 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		net_ip_top_fd = result;
 		data->state = 5;
 		data->result = IOS_OpenAsync(__kd_fs, 0, net_init_chain, data);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			data->state = 0xff;
 			goto error;
@@ -454,7 +487,8 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		return 0;
 
 	case 5: // NWC24 startup
-		if (result < 0) {
+		if (result < 0)
+		{
 			data->result = _net_convert_error(result);
 			debug_printf("error opening the request fd: %d\n", data->result);
 			data->state = 0xff;
@@ -466,7 +500,8 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 	case 6:
 		data->state = 7;
 		data->result = IOS_IoctlAsync(data->fd, IOCTL_NWC24_STARTUP, NULL, 0, data->buf, 0x20, net_init_chain, data);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			data->state = 0xff;
 			if (IOS_CloseAsync(data->fd, net_init_chain, data) < 0)
@@ -474,28 +509,26 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		}
 		return 0;
 	case 7:
-		if (result==0) {
+		if (result == 0)
+		{
 			memcpy(&result, data->buf, sizeof(result));
-			if(result==-29 && --data->retries) {
+			if (result == -29 && --data->retries)
+			{
 				data->state = 6;
-				tb.tv_sec = 0;
-				tb.tv_nsec = 100000000;
-				data->result = SYS_SetAlarm(data->alarm, &tb, net_init_alarm, data);
-				if (data->result) {
-					data->state = 0xff;
-					debug_printf("error setting the alarm: %d\n", data->result);
-					if (IOS_CloseAsync(data->fd, net_init_chain, data) < 0)
-						goto error;
-				}
+				tb = OS_MSEC_TO_TICKS(100);
+				OSSetAlarm(&data->alarm, tb, net_init_alarm);
+				data->result = 0;
 				return 0;
-			} else if (result == -15) // this happens if it's already been started
+			}
+			else if (result == -15) // this happens if it's already been started
 				result = 0;
 		}
 
 		data->prevres = result;
 		data->state = 8;
 		data->result = IOS_CloseAsync(data->fd, net_init_chain, data);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			data->state = 0xff;
 			goto error;
@@ -503,7 +536,8 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		return 0;
 
 	case 8: // socket startup
-		if (data->prevres < 0) {
+		if (data->prevres < 0)
+		{
 			data->result = _net_convert_error(data->prevres);
 			debug_printf("NWC24 startup failed: %d\n", data->result);
 			data->state = 0xff;
@@ -513,7 +547,8 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		data->state = 9;
 		data->retries = MAX_IP_RETRIES;
 		data->result = IOS_IoctlAsync(net_ip_top_fd, IOCTL_SO_STARTUP, 0, 0, 0, 0, net_init_chain, data);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			data->state = 0xff;
 			goto error;
@@ -521,7 +556,8 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		return 0;
 
 	case 9: // check ip
-		if (result < 0) {
+		if (result < 0)
+		{
 			data->result = _net_convert_error(result);
 			debug_printf("socket startup failed: %d\n", data->result);
 			data->state = 0xff;
@@ -530,7 +566,8 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 
 		data->state = 10;
 		data->result = IOS_IoctlAsync(net_ip_top_fd, IOCTL_SO_GETHOSTID, 0, 0, 0, 0, net_init_chain, data);
-		if (data->result < 0) {
+		if (data->result < 0)
+		{
 			data->result = _net_convert_error(data->result);
 			data->state = 0xff;
 			goto error;
@@ -538,8 +575,10 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 		return 0;
 
 	case 10: // done, check result
-		if (result == 0) {
-			if (!data->retries) {
+		if (result == 0)
+		{
+			if (!data->retries)
+			{
 				data->result = -ETIMEDOUT;
 				debug_printf("unable to obtain ip\n");
 				data->state = 0xff;
@@ -549,23 +588,19 @@ static s32 net_init_chain(s32 result, void *usrdata) {
 			debug_printf("unable to obtain ip, retrying...\n");
 			data->state = 9;
 			data->retries--;
-			tb.tv_sec = 0;
-			tb.tv_nsec = 100000000;
-			data->result = SYS_SetAlarm(data->alarm, &tb, net_init_alarm, data);
-			if (data->result) {
-				data->state = 0xff;
-				debug_printf("error setting the alarm: %d\n", data->result);
-				goto error;
-			}
+			tb = OS_MSEC_TO_TICKS(100);
+			OSSetAlarm(&data->alarm, tb, net_init_alarm);
+			data->result = 0;
 			return 0;
 		}
 
 		data->result = 0;
 		goto done;
 
-error:
+	error:
 	case 0xff: // error occured before, last async call finished
-		if (net_ip_top_fd >= 0) {
+		if (net_ip_top_fd >= 0)
+		{
 			data->fd = net_ip_top_fd;
 			net_ip_top_fd = -1;
 			if (IOS_CloseAsync(data->fd, net_init_chain, data) < 0)
@@ -582,24 +617,25 @@ error:
 	}
 
 done:
-	SYS_RemoveAlarm(data->alarm);
+	OSCancelAlarm(&data->alarm);
 
 	_last_init_result = data->result;
 
 	if (data->cb)
 		data->cb(data->result, data->usrdata);
 
-	free(data->buf);
-	free(data);
+	// how are we gonna free these
+	net_free(data->buf);
+	net_free(data);
 
 	_init_busy = false;
 
 	return 0;
 }
 
-s32 net_init_async(netcallback cb, void *usrdata) {
+s32 net_init_async(netcallback cb, void *usrdata)
+{
 	s32 ret;
-	struct init_data *data;
 
 	if (net_ip_top_fd >= 0)
 		return 0;
@@ -612,109 +648,118 @@ s32 net_init_async(netcallback cb, void *usrdata) {
 		return ret;
 
 	if (__net_hid == -1)
-		__net_hid = iosCreateHeap(1024); //only needed for ios calls
+	{
+		void *addr_start = IPCGetBufferLo();
+		IPCSetBufferLo((void *)((int)addr_start + 1024));
+		__net_hid = iosCreateHeap(addr_start, 1024); // only needed for ios calls
+	}
 
 	if (__net_hid < 0)
 		return __net_hid;
 
-	data = malloc(sizeof(struct init_data));
-	if (!data)
+	net_init_data = net_malloc(sizeof(struct init_data));
+	if (!net_init_data)
 		return -1;
 
-	memset(data, 0, sizeof(struct init_data));
+	memset(net_init_data, 0, sizeof(struct init_data));
 
-	if (SYS_CreateAlarm(&data->alarm)) {
-		debug_printf("error creating alarm\n");
-		free(data);
-		return -1;
-	}
+	OSCreateAlarm(&net_init_data->alarm);
 
-	data->buf = memalign(32, 0x20);
-	if (!data->buf) {
-		free(data);
-		return -1;
-	}
+	net_init_data->buf = net_malloc(32);
 
-	data->cb = cb;
-	data->usrdata = usrdata;
+	net_init_data->cb = cb;
+	net_init_data->usrdata = usrdata;
 
 	// kick off the callback chain
 	_init_busy = true;
 	_init_abort = false;
 	_last_init_result = -EBUSY;
-	net_init_chain(IPC_ENOENT, data);
+	net_init_chain(IPC_ENOENT, net_init_data);
 
 	return 0;
 }
 
-static void net_init_callback(s32 result, void *usrdata) {
-	struct init_default_cb *data = (struct init_default_cb *) usrdata;
+static void net_init_callback(s32 result, void *usrdata)
+{
+	struct init_default_cb *data = (struct init_default_cb *)usrdata;
 
 	data->result = result;
-	LWP_ThreadBroadcast(data->queue);
+	OSWakeupThread(&data->queue);
 
 	return;
 }
 
-s32 net_init(void) {
+s32 net_init(void)
+{
 	struct init_default_cb data;
 
 	if (net_ip_top_fd >= 0)
 		return 0;
 
-	LWP_InitQueue(&data.queue);
+	OSInitThreadQueue(&data.queue);
 	net_init_async((netcallback)net_init_callback, &data);
-	LWP_ThreadSleep(data.queue);
-	LWP_CloseQueue(data.queue);
+	OSSleepThread(&data.queue);
+	// LWP_CloseQueue(data.queue);
 
 	return data.result;
 }
 
-s32 net_get_status(void) {
+s32 net_get_status(void)
+{
 	return _last_init_result;
 }
 
-void net_deinit(void) {
-	if (_init_busy) {
+void net_deinit(void)
+{
+	if (_init_busy)
+	{
 		debug_printf("aborting net_init_async\n");
 		_init_abort = true;
 		while (_init_busy)
-			usleep(50);
+			OSSleepMilliseconds(50);
 		debug_printf("net_init_async done\n");
 	}
 
-	if (net_ip_top_fd >= 0) IOS_Close(net_ip_top_fd);
+	if (net_ip_top_fd >= 0)
+		IOS_Close(net_ip_top_fd);
 	net_ip_top_fd = -1;
 	_last_init_result = -ENETDOWN;
 }
 
-void net_wc24cleanup(void) {
-    s32 kd_fd;
-    STACK_ALIGN(u8, kd_buf, 0x20, 32);
+void net_wc24cleanup(void)
+{
+	s32 kd_fd;
+	STACK_ALIGN(u8, kd_buf, 0x20, 32);
 
-    kd_fd = IOS_Open(__kd_fs, 0);
-    if (kd_fd >= 0) {
-        IOS_Ioctl(kd_fd, 7, NULL, 0, kd_buf, 0x20);
-        IOS_Close(kd_fd);
-    }
+	kd_fd = IOS_Open(__kd_fs, 0);
+	if (kd_fd >= 0)
+	{
+		IOS_Ioctl(kd_fd, 7, NULL, 0, kd_buf, 0x20);
+		IOS_Close(kd_fd);
+	}
 }
 
-s32 net_get_mac_address(void *mac_buf) {
+s32 net_get_mac_address(void *mac_buf)
+{
 	s32 fd;
 	s32 result;
 	void *_mac_buf;
 	STACK_ALIGN(u32, manage_buf, 0x20, 32);
 
-	if (mac_buf==NULL) return -EINVAL;
+	if (mac_buf == NULL)
+		return -EINVAL;
 
 	result = NetCreateHeap();
-	if (result!=IPC_OK) return result;
+	if (result != IPC_OK)
+		return result;
 
 	_mac_buf = net_malloc(6);
-	if (_mac_buf==NULL) return IPC_ENOMEM;
+	if (_mac_buf == NULL)
+		return IPC_ENOMEM;
 
 	fd = IOS_Open(__manage_fs, 0);
-	if (fd<0) {
+	if (fd < 0)
+	{
 		net_free(_mac_buf);
 		return fd;
 	}
@@ -722,9 +767,11 @@ s32 net_get_mac_address(void *mac_buf) {
 	result = IOS_IoctlvFormat(__net_hid, fd, IOCTLV_NCD_GETMACADDRESS, ":dd", manage_buf, 0x20, _mac_buf, 0x06);
 	IOS_Close(fd);
 
-	if (result>=0) {
+	if (result >= 0)
+	{
 		memcpy(mac_buf, _mac_buf, 6);
-		if (manage_buf[0]) result = manage_buf[0];
+		if (manage_buf[0])
+			result = manage_buf[0];
 	}
 
 	net_free(_mac_buf);
@@ -732,7 +779,7 @@ s32 net_get_mac_address(void *mac_buf) {
 }
 
 /* Returned value is a static buffer -- this function is not threadsafe! */
-struct hostent * net_gethostbyname(const char *addrString)
+struct hostent *net_gethostbyname(const char *addrString)
 {
 	s32 ret, len, i;
 	u8 *params;
@@ -742,14 +789,16 @@ struct hostent * net_gethostbyname(const char *addrString)
 
 	memset(ipBuffer, 0, 0x460);
 
-	if (net_ip_top_fd < 0) {
+	if (net_ip_top_fd < 0)
+	{
 		errno = -ENXIO;
 		return NULL;
 	}
 
 	len = strlen(addrString) + 1;
 	params = net_malloc(len);
-	if (params==NULL) {
+	if (params == NULL)
+	{
 		errno = IPC_ENOMEM;
 		return NULL;
 	}
@@ -758,26 +807,30 @@ struct hostent * net_gethostbyname(const char *addrString)
 
 	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_GETHOSTBYNAME, params, len, ipBuffer, 0x460));
 
-	if(params!=NULL) net_free(params);
+	if (params != NULL)
+		net_free(params);
 
-	if (ret < 0) {
+	if (ret < 0)
+	{
 		errno = ret;
 		return NULL;
 	}
 
-	ipData = ((struct hostent*)ipBuffer);
+	ipData = ((struct hostent *)ipBuffer);
 	addrOffset = (u32)MEM_PHYSICAL_TO_K0(ipData->h_name) - ((u32)ipBuffer + 0x10);
 
 	ipData->h_name = MEM_PHYSICAL_TO_K0(ipData->h_name) - addrOffset;
 	ipData->h_aliases = MEM_PHYSICAL_TO_K0(ipData->h_aliases) - addrOffset;
 
-	for (i=0; (i < 0x40) && (ipData->h_aliases[i] != 0); i++) {
+	for (i = 0; (i < 0x40) && (ipData->h_aliases[i] != 0); i++)
+	{
 		ipData->h_aliases[i] = MEM_PHYSICAL_TO_K0(ipData->h_aliases[i]) - addrOffset;
 	}
 
 	ipData->h_addr_list = MEM_PHYSICAL_TO_K0(ipData->h_addr_list) - addrOffset;
 
-	for (i=0; (i < 0x40) && (ipData->h_addr_list[i] != 0); i++) {
+	for (i = 0; (i < 0x40) && (ipData->h_addr_list[i] != 0); i++)
+	{
 		ipData->h_addr_list[i] = MEM_PHYSICAL_TO_K0(ipData->h_addr_list[i]) - addrOffset;
 	}
 
@@ -790,17 +843,18 @@ s32 net_socket(u32 domain, u32 type, u32 protocol)
 	s32 ret;
 	STACK_ALIGN(u32, params, 3, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
 
 	params[0] = domain;
 	params[1] = type;
 	params[2] = protocol;
 
 	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_SOCKET, params, 12, NULL, 0));
-	if(ret>=0) // set tcp window size to 32kb
+	if (ret >= 0) // set tcp window size to 32kb
 	{
 		int window_size = 32768;
-		net_setsockopt(ret, SOL_SOCKET, SO_RCVBUF, (char *) &window_size, sizeof(window_size));
+		net_setsockopt(ret, SOL_SOCKET, SO_RCVBUF, (char *)&window_size, sizeof(window_size));
 	}
 	debug_printf("net_socket(%d, %d, %d)=%d\n", domain, type, protocol, ret);
 	return ret;
@@ -811,7 +865,8 @@ s32 net_shutdown(s32 s, u32 how)
 	s32 ret;
 	STACK_ALIGN(u32, params, 2, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
 
 	params[0] = s;
 	params[1] = how;
@@ -824,10 +879,12 @@ s32 net_shutdown(s32 s, u32 how)
 s32 net_bind(s32 s, struct sockaddr *name, socklen_t namelen)
 {
 	s32 ret;
-	STACK_ALIGN(struct bind_params,params,1,32);
+	STACK_ALIGN(struct bind_params, params, 1, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
-	if (name->sa_family != AF_INET) return -EAFNOSUPPORT;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
+	if (name->sa_family != AF_INET)
+		return -EAFNOSUPPORT;
 
 	name->sa_len = sizeof(struct wii_sockaddr_in);
 
@@ -836,7 +893,7 @@ s32 net_bind(s32 s, struct sockaddr *name, socklen_t namelen)
 	params->has_name = 1;
 	memcpy(params->name, name, sizeof(struct wii_sockaddr_in));
 
-	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_BIND, params, sizeof (struct bind_params), NULL, 0));
+	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_BIND, params, sizeof(struct bind_params), NULL, 0));
 	debug_printf("net_bind(%d, %p)=%d\n", s, name, ret);
 
 	return ret;
@@ -847,7 +904,8 @@ s32 net_listen(s32 s, u32 backlog)
 	s32 ret;
 	STACK_ALIGN(u32, params, 2, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
 
 	params[0] = s;
 	params[1] = backlog;
@@ -855,7 +913,7 @@ s32 net_listen(s32 s, u32 backlog)
 	debug_printf("calling ios_ioctl(%d, %d, %p, %d)\n", net_ip_top_fd, IOCTL_SO_SOCKET, params, 8);
 
 	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_LISTEN, params, 8, NULL, 0));
-  	debug_printf("net_listen(%d, %d)=%d\n", s, backlog, ret);
+	debug_printf("net_listen(%d, %d)=%d\n", s, backlog, ret);
 	return ret;
 }
 
@@ -866,15 +924,19 @@ s32 net_accept(s32 s, struct sockaddr *addr, socklen_t *addrlen)
 
 	debug_printf("net_accept()\n");
 
-	if (net_ip_top_fd < 0) return -ENXIO;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
 
-	if (!addr) return -EINVAL;
+	if (!addr)
+		return -EINVAL;
 	addr->sa_len = sizeof(struct wii_sockaddr_in);
 	addr->sa_family = AF_INET;
 
-	if (!addrlen) return -EINVAL;
+	if (!addrlen)
+		return -EINVAL;
 
-	if (*addrlen < sizeof(struct wii_sockaddr_in)) return -ENOMEM;
+	if (*addrlen < sizeof(struct wii_sockaddr_in))
+		return -ENOMEM;
 
 	*addrlen = sizeof(struct wii_sockaddr_in);
 
@@ -889,11 +951,14 @@ s32 net_accept(s32 s, struct sockaddr *addr, socklen_t *addrlen)
 s32 net_connect(s32 s, struct sockaddr *addr, socklen_t addrlen)
 {
 	s32 ret;
-	STACK_ALIGN(struct connect_params,params,1,32);
+	STACK_ALIGN(struct connect_params, params, 1, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
-	if (addr->sa_family != AF_INET) return -EAFNOSUPPORT;
-	if (addrlen < sizeof(struct wii_sockaddr_in)) return -EINVAL;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
+	if (addr->sa_family != AF_INET)
+		return -EAFNOSUPPORT;
+	if (addrlen < sizeof(struct wii_sockaddr_in))
+		return -EINVAL;
 
 	addrlen = sizeof(struct wii_sockaddr_in);
 
@@ -906,14 +971,14 @@ s32 net_connect(s32 s, struct sockaddr *addr, socklen_t addrlen)
 
 	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_CONNECT, params, sizeof(struct connect_params), NULL, 0));
 	if (ret < 0)
-    	debug_printf("SOConnect(%d, %p)=%d\n", s, addr, ret);
+		debug_printf("SOConnect(%d, %p)=%d\n", s, addr, ret);
 
-  	return ret;
+	return ret;
 }
 
 s32 net_write(s32 s, const void *data, s32 size)
 {
-    return net_send(s, data, size, 0);
+	return net_send(s, data, size, 0);
 }
 
 s32 net_send(s32 s, const void *data, s32 size, u32 flags)
@@ -924,127 +989,141 @@ s32 net_send(s32 s, const void *data, s32 size, u32 flags)
 s32 net_sendto(s32 s, const void *data, s32 len, u32 flags, struct sockaddr *to, socklen_t tolen)
 {
 	s32 ret;
-	u8 * message_buf = NULL;
-	STACK_ALIGN(struct sendto_params,params,1,32);
+	u8 *message_buf = NULL;
+	STACK_ALIGN(struct sendto_params, params, 1, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
-	if (tolen > 28) return -EOVERFLOW;
-	
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
+	if (tolen > 28)
+		return -EOVERFLOW;
+
 	s32 blockSize = len > maxblocksize ? maxblocksize : len;
 	message_buf = net_malloc(blockSize);
-	if (message_buf == NULL) {
+	if (message_buf == NULL)
+	{
 		debug_printf("net_send: failed to alloc %d bytes\n", blockSize);
 		return IPC_ENOMEM;
 	}
-	
-	for(ret = 0; ret < len;)
+
+	for (ret = 0; ret < len;)
 	{
 		blockSize = len - ret;
-		if(blockSize > maxblocksize)
+		if (blockSize > maxblocksize)
 			blockSize = maxblocksize;
-		
-		debug_printf("net_sendto(%d, %p, %d, %d, %p, %d)\n", s, data+ret, blockSize, flags, to, tolen);
-		if (to && to->sa_len != tolen) {
-			debug_printf("warning: to->sa_len was %d, setting to %d\n",	to->sa_len, tolen);
+
+		debug_printf("net_sendto(%d, %p, %d, %d, %p, %d)\n", s, data + ret, blockSize, flags, to, tolen);
+		if (to && to->sa_len != tolen)
+		{
+			debug_printf("warning: to->sa_len was %d, setting to %d\n", to->sa_len, tolen);
 			to->sa_len = tolen;
 		}
-		
+
 		memset(params, 0, sizeof(struct sendto_params));
-		memcpy(message_buf, data+ret, blockSize);   // ensure message buf is aligned
-		
+		memcpy(message_buf, data + ret, blockSize); // ensure message buf is aligned
+
 		params->socket = s;
 		params->flags = flags;
-		if (to) {
+		if (to)
+		{
 			params->has_destaddr = 1;
 			memcpy(params->destaddr, to, to->sa_len);
-		} else {
+		}
+		else
+		{
 			params->has_destaddr = 0;
 		}
 
 		s32 sent = _net_convert_error(IOS_IoctlvFormat(__net_hid, net_ip_top_fd, IOCTLV_SO_SENDTO, "dd:", message_buf, blockSize, params, sizeof(struct sendto_params)));
 		debug_printf("net_send retuned %d\n", sent);
-		
-		if(sent <= 0)
+
+		if (sent <= 0)
 		{
 			ret = sent;
 			break;
 		}
-		
+
 		ret += sent;
 	}
 
-	if(message_buf!=NULL) net_free(message_buf);
+	if (message_buf != NULL)
+		net_free(message_buf);
 	return ret;
 }
 
 s32 net_recv(s32 s, void *mem, s32 len, u32 flags)
 {
-    return net_recvfrom(s, mem, len, flags, NULL, NULL);
+	return net_recvfrom(s, mem, len, flags, NULL, NULL);
 }
 
 s32 net_recvfrom(s32 s, void *mem, s32 len, u32 flags, struct sockaddr *from, socklen_t *fromlen)
 {
 	s32 ret;
-	u8* message_buf = NULL;
+	u8 *message_buf = NULL;
 	STACK_ALIGN(u32, params, 2, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
-	if (len<=0) return -EINVAL;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
+	if (len <= 0)
+		return -EINVAL;
 
-	if (fromlen && from->sa_len != *fromlen) {
-		debug_printf("warning: from->sa_len was %d, setting to %d\n",from->sa_len, *fromlen);
+	if (fromlen && from->sa_len != *fromlen)
+	{
+		debug_printf("warning: from->sa_len was %d, setting to %d\n", from->sa_len, *fromlen);
 		from->sa_len = *fromlen;
 	}
-	
+
 	s32 blockSize = len > maxblocksize ? maxblocksize : len;
 	message_buf = net_malloc(blockSize);
-	if (message_buf == NULL) {
+	if (message_buf == NULL)
+	{
 		debug_printf("SORecv: failed to alloc %d bytes\n", blockSize);
 		return IPC_ENOMEM;
 	}
-	
-	for(ret = 0; ret < len;)
+
+	for (ret = 0; ret < len;)
 	{
 		blockSize = len - ret;
-		if(blockSize > maxblocksize)
+		if (blockSize > maxblocksize)
 			blockSize = maxblocksize;
 
-		debug_printf("net_recvfrom(%d, '%s', %d, %d, %p, %d)\n", s, (char *)mem, blockSize, flags, from, fromlen?*fromlen:0);
+		debug_printf("net_recvfrom(%d, '%s', %d, %d, %p, %d)\n", s, (char *)mem, blockSize, flags, from, fromlen ? *fromlen : 0);
 
 		memset(message_buf, 0, blockSize);
 		params[0] = s;
 		params[1] = flags;
 
-		s32 received = _net_convert_error(IOS_IoctlvFormat(__net_hid, net_ip_top_fd, IOCTLV_SO_RECVFROM,	"d:dd", params, 8, message_buf, blockSize, from, (fromlen?*fromlen:0)));
+		s32 received = _net_convert_error(IOS_IoctlvFormat(__net_hid, net_ip_top_fd, IOCTLV_SO_RECVFROM, "d:dd", params, 8, message_buf, blockSize, from, (fromlen ? *fromlen : 0)));
 		debug_printf("net_recvfrom returned %d\n", received);
-		
-		//connection closed(0) or error(<0)
-		if(received <= 0)
+
+		// connection closed(0) or error(<0)
+		if (received <= 0)
 		{
-			if (fromlen && from) *fromlen = from->sa_len;
+			if (fromlen && from)
+				*fromlen = from->sa_len;
 			ret = received;
 			break;
 		}
-		
-		//well something went wrong lol
-		if(received > blockSize)
+
+		// well something went wrong lol
+		if (received > blockSize)
 		{
 			ret = -EOVERFLOW;
 			break;
 		}
-		
-		if (fromlen && from) *fromlen = from->sa_len;	
-		memcpy(mem+ret, message_buf, received);
+
+		if (fromlen && from)
+			*fromlen = from->sa_len;
+		memcpy(mem + ret, message_buf, received);
 		ret += received;
-		
-		//we got a partial read, so we break and report the partial read
-		if(received != blockSize)
+
+		// we got a partial read, so we break and report the partial read
+		if (received != blockSize)
 			break;
 	}
-	
-	if(message_buf!=NULL) 
+
+	if (message_buf != NULL)
 		net_free(message_buf);
-	
+
 	return ret;
 }
 
@@ -1058,7 +1137,8 @@ s32 net_close(s32 s)
 	s32 ret;
 	STACK_ALIGN(u32, _socket, 1, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
 
 	*_socket = s;
 	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_CLOSE, _socket, 4, NULL, 0));
@@ -1071,74 +1151,93 @@ s32 net_close(s32 s)
 
 s32 net_select(s32 maxfdp1, fd_set *readset, fd_set *writeset, fd_set *exceptset, struct timeval *timeout)
 {
-    struct pollsd sds[FD_SETSIZE];
-    int i, n_sds = 0;
-    s32 timeout_msecs;
-    s32 ret;
+	struct pollsd sds[FD_SETSIZE];
+	int i, n_sds = 0;
+	s32 timeout_msecs;
+	s32 ret;
 
-    memset(sds, 0, sizeof(sds));
-    for (i = 0; i < maxfdp1; i++) {
-        bool watched = false;
+	memset(sds, 0, sizeof(sds));
+	for (i = 0; i < maxfdp1; i++)
+	{
+		bool watched = false;
 
-        if (readset && FD_ISSET(i, readset)) {
-            sds[n_sds].events |= POLLIN;
-            watched = true;
-        }
-        if (writeset && FD_ISSET(i, writeset)) {
-            sds[n_sds].events |= POLLOUT;
-            watched = true;
-        }
-        if (exceptset && FD_ISSET(i, exceptset)) {
-            sds[n_sds].events |= POLLPRI;
-            watched = true;
-        }
+		if (readset && FD_ISSET(i, readset))
+		{
+			sds[n_sds].events |= POLLIN;
+			watched = true;
+		}
+		if (writeset && FD_ISSET(i, writeset))
+		{
+			sds[n_sds].events |= POLLOUT;
+			watched = true;
+		}
+		if (exceptset && FD_ISSET(i, exceptset))
+		{
+			sds[n_sds].events |= POLLPRI;
+			watched = true;
+		}
 
-        if (watched) {
-            sds[n_sds++].socket = i;
-        }
-    }
+		if (watched)
+		{
+			sds[n_sds++].socket = i;
+		}
+	}
 
-    timeout_msecs = timeout->tv_sec * 1000 + timeout->tv_usec / 1000;
-    ret = net_poll(sds, n_sds, timeout_msecs);
-    if (ret <= 0) return ret;
+	timeout_msecs = timeout->tv_sec * 1000 + timeout->tv_usec / 1000;
+	ret = net_poll(sds, n_sds, timeout_msecs);
+	if (ret <= 0)
+		return ret;
 
-    ret = 0; /* Return the total number of 1 bits in the three fd sets */
-    for (i = 0; i < n_sds; i++) {
-        u8 fd = sds[i].socket;
-        if (sds[i].events & POLLIN) {
-            if (sds[i].revents & POLLIN) ret++;
-            else FD_CLR(fd, readset);
-        }
-        if (sds[i].events & POLLOUT) {
-            if (sds[i].revents & POLLOUT) ret++;
-            else FD_CLR(fd, writeset);
-        }
-        if (sds[i].events & POLLPRI) {
-            if (sds[i].revents & (POLLERR | POLLPRI | POLLHUP)) ret++;
-            else FD_CLR(fd, exceptset);
-        }
-    }
-    return ret;
+	ret = 0; /* Return the total number of 1 bits in the three fd sets */
+	for (i = 0; i < n_sds; i++)
+	{
+		u8 fd = sds[i].socket;
+		if (sds[i].events & POLLIN)
+		{
+			if (sds[i].revents & POLLIN)
+				ret++;
+			else
+				FD_CLR(fd, readset);
+		}
+		if (sds[i].events & POLLOUT)
+		{
+			if (sds[i].revents & POLLOUT)
+				ret++;
+			else
+				FD_CLR(fd, writeset);
+		}
+		if (sds[i].events & POLLPRI)
+		{
+			if (sds[i].revents & (POLLERR | POLLPRI | POLLHUP))
+				ret++;
+			else
+				FD_CLR(fd, exceptset);
+		}
+	}
+	return ret;
 }
 
 s32 net_setsockopt(s32 s, u32 level, u32 optname, const void *optval, socklen_t optlen)
 {
 	s32 ret;
-	STACK_ALIGN(struct setsockopt_params,params,1,32);
+	STACK_ALIGN(struct setsockopt_params, params, 1, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
-	if (optlen < 0 || optlen > 20) return -EINVAL;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
+	if (optlen < 0 || optlen > 20)
+		return -EINVAL;
 
 	memset(params, 0, sizeof(struct setsockopt_params));
 	params->socket = s;
 	params->level = level;
 	params->optname = optname;
 	params->optlen = optlen;
-	if (optval && optlen) memcpy (params->optval, optval, optlen);
+	if (optval && optlen)
+		memcpy(params->optval, optval, optlen);
 
 	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_SETSOCKOPT, params, sizeof(struct setsockopt_params), NULL, 0));
 
-	debug_printf("net_setsockopt(%d, %u, %u, %p, %d)=%d\n",	s, level, optname, optval, optlen, ret);
+	debug_printf("net_setsockopt(%d, %u, %u, %p, %d)=%d\n", s, level, optname, optval, optlen, ret);
 	return ret;
 }
 
@@ -1147,12 +1246,16 @@ s32 net_getsockname(s32 s, struct sockaddr *addr, socklen_t *addrlen)
 	STACK_ALIGN(u32, _socket, 1, 32);
 	s32 ret;
 
-	if (net_ip_top_fd < 0) return -ENXIO;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
 
-	if (!addr) return -EINVAL;
-	if (!addrlen) return -EINVAL;
+	if (!addr)
+		return -EINVAL;
+	if (!addrlen)
+		return -EINVAL;
 
-	if (*addrlen < sizeof(struct wii_sockaddr_in)) return -ENOMEM;
+	if (*addrlen < sizeof(struct wii_sockaddr_in))
+		return -ENOMEM;
 
 	addr->sa_len = sizeof(struct wii_sockaddr_in);
 	addr->sa_family = AF_INET;
@@ -1160,27 +1263,30 @@ s32 net_getsockname(s32 s, struct sockaddr *addr, socklen_t *addrlen)
 	*_socket = s;
 
 	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_GETSOCKNAME, _socket, 4, addr, *addrlen));
- 
-	return ret;
- }
 
+	return ret;
+}
 
 s32 net_ioctl(s32 s, u32 cmd, void *argp)
 {
 	u32 flags;
 	u32 *intp = (u32 *)argp;
 
-	if (net_ip_top_fd < 0) return -ENXIO;
-	if (!intp) return -EINVAL;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
+	if (!intp)
+		return -EINVAL;
 
-	switch (cmd) {
-		case FIONBIO:
-			flags = net_fcntl(s, F_GETFL, 0);
-			flags &= ~IOS_O_NONBLOCK;
-			if (*intp) flags |= IOS_O_NONBLOCK;
-			return net_fcntl(s, F_SETFL, flags);
-		default:
-			return -EINVAL;
+	switch (cmd)
+	{
+	case FIONBIO:
+		flags = net_fcntl(s, F_GETFL, 0);
+		flags &= ~IOS_O_NONBLOCK;
+		if (*intp)
+			flags |= IOS_O_NONBLOCK;
+		return net_fcntl(s, F_SETFL, flags);
+	default:
+		return -EINVAL;
 	}
 }
 
@@ -1189,9 +1295,10 @@ s32 net_fcntl(s32 s, u32 cmd, u32 flags)
 	s32 ret;
 	STACK_ALIGN(u32, params, 3, 32);
 
-	if (net_ip_top_fd < 0) return -ENXIO;
-	if (cmd != F_GETFL && cmd != F_SETFL) return -EINVAL;
-
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
+	if (cmd != F_GETFL && cmd != F_SETFL)
+		return -EINVAL;
 
 	params[0] = s;
 	params[1] = cmd;
@@ -1204,7 +1311,6 @@ s32 net_fcntl(s32 s, u32 cmd, u32 flags)
 	return ret;
 }
 
-
 /*!
  * \fn s32 net_poll(struct pollsd *sds, u32 nsds, s64 timeout)
  * \brief Poll a set of sockets for a set of events.
@@ -1215,9 +1321,10 @@ s32 net_fcntl(s32 s, u32 cmd, u32 flags)
  *
  * \return the number of structures in sds that now have non-zero revent fields
  */
-s32 net_poll(struct pollsd *sds,s32 nsds,s32 timeout)
+s32 net_poll(struct pollsd *sds, s32 nsds, s32 timeout)
 {
-	union ullc {
+	union ullc
+	{
 		u64 ull;
 		u32 ul[2];
 	};
@@ -1225,13 +1332,16 @@ s32 net_poll(struct pollsd *sds,s32 nsds,s32 timeout)
 	s32 ret;
 	union ullc outv;
 	struct pollsd *psds;
-	STACK_ALIGN(u64,params,1,32);
+	STACK_ALIGN(u64, params, 1, 32);
 
-	if(net_ip_top_fd<0) return -ENXIO;
-	if(sds==NULL || nsds==0) return -EINVAL;
+	if (net_ip_top_fd < 0)
+		return -ENXIO;
+	if (sds == NULL || nsds == 0)
+		return -EINVAL;
 
-	psds = net_malloc((nsds*sizeof(struct pollsd)));
-	if(psds==NULL) {
+	psds = net_malloc((nsds * sizeof(struct pollsd)));
+	if (psds == NULL)
+	{
 		debug_printf("net_poll: failed to alloc %d bytes\n", nsds * sizeof(struct pollsd));
 		return IPC_ENOMEM;
 	}
@@ -1239,11 +1349,11 @@ s32 net_poll(struct pollsd *sds,s32 nsds,s32 timeout)
 	outv.ul[0] = 0;
 	outv.ul[1] = timeout;
 	params[0] = outv.ull;
-	memcpy(psds,sds,(nsds*sizeof(struct pollsd)));
+	memcpy(psds, sds, (nsds * sizeof(struct pollsd)));
 
 	ret = _net_convert_error(IOS_Ioctl(net_ip_top_fd, IOCTL_SO_POLL, params, 8, psds, (nsds * sizeof(struct pollsd))));
 
-	memcpy(sds,psds,(nsds*sizeof(struct pollsd)));
+	memcpy(sds, psds, (nsds * sizeof(struct pollsd)));
 
 	net_free(psds);
 
@@ -1254,103 +1364,106 @@ s32 net_poll(struct pollsd *sds,s32 nsds,s32 timeout)
 
 s32 if_configex(struct in_addr *local_ip, struct in_addr *netmask, struct in_addr *gateway, bool use_dhcp, int max_retries)
 {
-	s32 i,ret;
+	s32 i, ret;
 	const u32 ipconfig_size = sizeof(struct getinterfaceopt_ipconfig);
 	STACK_ALIGN(ioctlv, vectors, 3, 32);
 	STACK_ALIGN(struct getinterfaceopt_params, params, 1, 32);
 	STACK_ALIGN(struct getinterfaceopt_ipconfig, ipconfig, 1, 32);
 	static u32 response __attribute__((aligned(32)));
 	static u32 table_size __attribute__((aligned(32)));
-	
+
 	if (!use_dhcp)
 		return -EINVAL;
 
-	for (i = 0; i < MAX_INIT_RETRIES; ++i) {
+	for (i = 0; i < MAX_INIT_RETRIES; ++i)
+	{
 		ret = net_init();
 
 		if ((ret != -EAGAIN) && (ret != -ETIMEDOUT))
 			break;
 
-		usleep(50 * 1000);
+		OSSleepMilliseconds(50 * 1000);
 	}
 
 	if (ret < 0)
 		return ret;
-	
-	//setup input vectors
+
+	// setup input vectors
 	memset(ipconfig, 0, ipconfig_size);
 	params->magic = IOCTLV_SO_GETINTERFACEOPT_LEVEL;
 	params->option = SO_GETINTERFACEOPT_IPCONFIG;
 	response = ipconfig_size;
 	vectors[0].data = params;
 	vectors[0].len = sizeof(struct getinterfaceopt_params);
-	
+
 	vectors[1].data = ipconfig;
 	vectors[1].len = ipconfig_size;
-	
+
 	vectors[2].data = &response;
-	vectors[2].len = sizeof(u32);;
-	
+	vectors[2].len = sizeof(u32);
+	;
+
 	ret = IOS_Ioctlv(net_ip_top_fd, IOCTLV_SO_GETINTERFACEOPT, 1, 2, vectors);
-	if(ret < 0)
+	if (ret < 0)
 		return _net_convert_error(ret);
-	
-	if(local_ip)
+
+	if (local_ip)
 		local_ip->s_addr = ipconfig->inet;
-	
-	if(netmask)
+
+	if (netmask)
 		netmask->s_addr = ipconfig->subnetMask;
-	
-	if(!gateway)
+
+	if (!gateway)
 		return 0;
-	
-	//retrieve gateway from the ip routing table
+
+	// retrieve gateway from the ip routing table
 	params->option = SO_GETINTERFACEOPT_ROUTING_SIZE;
 	response = sizeof(u32);
-	
+
 	vectors[1].data = &table_size;
-	vectors[1].len = sizeof(u32);;
-	
+	vectors[1].len = sizeof(u32);
+	;
+
 	ret = IOS_Ioctlv(net_ip_top_fd, IOCTLV_SO_GETINTERFACEOPT, 1, 2, vectors);
-	if(ret < 0)
+	if (ret < 0)
 	{
 		debug_printf("failed to get the routing table size: %d\n", ret);
 		return _net_convert_error(ret);
 	}
-	
+
 	params->option = SO_GETINTERFACEOPT_ROUTING;
 	const u32 memory_size = table_size * sizeof(struct getinterfaceopt_iproute);
-	response = memory_size;	
-	struct getinterfaceopt_iproute* routing_tables = (struct getinterfaceopt_iproute*)net_malloc(memory_size);
-	if(routing_tables == NULL)
+	response = memory_size;
+	struct getinterfaceopt_iproute *routing_tables = (struct getinterfaceopt_iproute *)net_malloc(memory_size);
+	if (routing_tables == NULL)
 	{
 		debug_printf("failed to malloc routing tables\n");
 		return IPC_ENOMEM;
 	}
-	
+
 	memset(routing_tables, 0, memory_size);
 	vectors[1].data = routing_tables;
 	vectors[1].len = memory_size;
-	
+
 	ret = IOS_Ioctlv(net_ip_top_fd, IOCTLV_SO_GETINTERFACEOPT, 1, 2, vectors);
-	if(ret < 0)
+	if (ret < 0)
 	{
 		debug_printf("failed to get the routing table: %d\n", ret);
 		net_free(routing_tables);
 		return _net_convert_error(ret);
 	}
-	
+
 	DCFlushRange(routing_tables, memory_size);
-	for(i = 0; i < table_size;i++)
+	for (i = 0; i < table_size; i++)
 	{
-		if(routing_tables[i].destination != 0 || routing_tables[i].netmask != 0 || (routing_tables[i].flags & 1) != 1)
+		if (routing_tables[i].destination != 0 || routing_tables[i].netmask != 0 || (routing_tables[i].flags & 1) != 1)
 			continue;
-		
+
 		gateway->s_addr = routing_tables[i].gateway;
 		net_free(routing_tables);
 		return 0;
 	}
-	
+
 	net_free(routing_tables);
 	return -1;
 }
@@ -1359,16 +1472,16 @@ s32 if_config(char *local_ip, char *netmask, char *gateway, bool use_dhcp, int m
 {
 	struct in_addr hostip, hostnetmask, hostgateway;
 	s32 ret = if_configex(&hostip, &hostnetmask, gateway == NULL ? NULL : &hostgateway, use_dhcp, max_retries);
-	if(ret < 0)
+	if (ret < 0)
 		return ret;
-	
-	if(local_ip && hostip.s_addr)
+
+	if (local_ip && hostip.s_addr)
 		strcpy(local_ip, inet_ntoa(hostip));
-	if(netmask && hostnetmask.s_addr)
+	if (netmask && hostnetmask.s_addr)
 		strcpy(netmask, inet_ntoa(hostnetmask));
-	if(gateway && hostgateway.s_addr)
+	if (gateway && hostgateway.s_addr)
 		strcpy(gateway, inet_ntoa(hostgateway));
-	
+
 	return ret;
 }
 

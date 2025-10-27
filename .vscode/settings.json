@@ -1,0 +1,13 @@
+{
+    "files.associations": {
+        "system.h": "c",
+        "os.h": "c",
+        "lwp_wkspace.h": "c",
+        "lwp_heap.h": "c",
+        "irq.h": "c",
+        "def.h": "c",
+        "inet.h": "c",
+        "processor.h": "c",
+        "cache.h": "c"
+    }
+}

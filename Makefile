@@ -89,7 +89,7 @@ INCLUDES	:=	$(DEFINCS) -I$(BASEDIR)/gc/netif -I$(BASEDIR)/gc/ipv4 \
 
 FALSE_POSITIVES := -Wno-array-bounds -Wno-stringop-overflow -Wno-stringop-overread
 
-MACHDEP		:= -DBIGENDIAN -DGEKKO -mcpu=750 -meabi -msdata=eabi -mhard-float -ffunction-sections -fdata-sections
+MACHDEP		:= -DBIGENDIAN -DGEKKO -mcpu=750 -meabi -msdata=none -mhard-float -ffunction-sections -fdata-sections
 
 
 ifeq ($(PLATFORM),wii)
@@ -102,33 +102,11 @@ MACHDEP		+=	-DHW_DOL
 INCLUDES	+=	-I$(BASEDIR)/cube
 endif
 
-CFLAGS		:= $(FALSE_POSITIVES) -g -O2 -fno-strict-aliasing -Wall $(MACHDEP) $(INCLUDES)
+CFLAGS		:= $(FALSE_POSITIVES) -g -O2 -fno-strict-aliasing -Wall $(MACHDEP) $(INCLUDES) -mno-sdata
 ASFLAGS		:= $(MACHDEP) -mregnames -D_LANGUAGE_ASSEMBLY $(INCLUDES)
 
 #---------------------------------------------------------------------------------
-VPATH :=	$(LWIPDIR)				\
-			$(LWIPDIR)/arch/gc		\
-			$(LWIPDIR)/arch/gc/netif	\
-			$(LWIPDIR)/core			\
-			$(LWIPDIR)/core/ipv4	\
-			$(LWIPDIR)/netif	\
-			$(OGCDIR)			\
-			$(MODDIR)			\
-			$(MADDIR)			\
-			$(SAMPLEDIR)			\
-			$(DBDIR)			\
-			$(DBDIR)/uIP		\
-			$(DIDIR)		\
-			$(BTEDIR)		\
-			$(WIIUSEDIR)		\
-			$(SDCARDDIR)			\
-			$(TINYSMBDIR)		\
-			$(LIBASNDDIR)		\
-			$(LIBAESNDDIR)		\
-			$(LIBISODIR)		\
-			$(LIBWIIKEYB)		\
-			$(STUBSDIR)
-
+VPATH :=	$(OGCDIR)			\
 
 #---------------------------------------------------------------------------------
 LWIPOBJ		:=	network.o netio.o gcif.o	\
@@ -140,19 +118,10 @@ LWIPOBJ		:=	network.o netio.o gcif.o	\
 
 #---------------------------------------------------------------------------------
 OGCOBJ		:=	\
-			console.o  lwp_priority.o lwp_queue.o lwp_threadq.o lwp_threads.o lwp_sema.o	\
-			lwp_messages.o lwp.o lwp_handler.o lwp_stack.o lwp_mutex.o 	\
-			lwp_watchdog.o lwp_wkspace.o lwp_objmgr.o lwp_heap.o sys_state.o \
-			exception_handler.o exception.o irq.o irq_handler.o semaphore.o \
-			video.o pad.o dvd.o exi.o mutex.o arqueue.o	arqmgr.o	\
-			cache_asm.o system.o system_asm.o cond.o			\
-			gx.o gu.o gu_psasm.o gu_ps_concat44.o audio.o cache.o decrementer.o	\
-			message.o card.o aram.o depackrnc.o decrementer_handler.o	\
-			depackrnc1.o dsp.o si.o tpl.o ipc.o ogc_crt0.o \
-			console_font_8x16.o timesupp.o lock_supp.o usbgecko.o usbmouse.o \
-			sbrk.o malloc_lock.o kprintf.o stm.o aes.o sha.o ios.o es.o isfs.o usb.o network_common.o \
-			sdgecko_io.o sdgecko_buf.o gcsd.o argv.o network_wii.o wiisd.o conf.o usbstorage.o \
-			texconv.o wiilaunch.o sys_report.o
+			lwp_wkspace.o lwp_heap.o \
+			ipc.o \
+			network_common.o \
+			network_wii.o
 
 #---------------------------------------------------------------------------------
 MODOBJ		:=	freqtab.o mixer.o modplay.o semitonetab.o gcmodplay.o
@@ -257,34 +226,7 @@ asnd_dsp_mixer.bin: $(LIBASNDDIR)/dsp_mixer/dsp_mixer.s
 	@gcdsptool -c $< -o $@
 
 #---------------------------------------------------------------------------------
-$(BBALIB).a: $(LWIPOBJ)
-#---------------------------------------------------------------------------------
 $(OGCLIB).a: $(OGCOBJ) $(BASEDIR)/gc/ogc/libversion.h
-#---------------------------------------------------------------------------------
-$(MP3LIB).a: $(MP3OBJ)
-#---------------------------------------------------------------------------------
-$(MODLIB).a: $(MODOBJ)
-#---------------------------------------------------------------------------------
-$(MADLIB).a: $(MADOBJ)
-#---------------------------------------------------------------------------------
-$(DBLIB).a: $(DBOBJ)
-#---------------------------------------------------------------------------------
-$(DILIB).a: $(DIOBJ)
-#---------------------------------------------------------------------------------
-$(TINYSMBLIB).a: $(TINYSMBOBJ)
-#---------------------------------------------------------------------------------
-$(ASNDLIB).a: $(ASNDLIBOBJ)
-#---------------------------------------------------------------------------------
-$(AESNDLIB).a: $(AESNDLIBOBJ)
-#---------------------------------------------------------------------------------
-$(ISOLIB).a: $(ISOLIBOBJ)
-#---------------------------------------------------------------------------------
-$(WIIKEYBLIB).a: $(WIIKEYBLIBOBJ)
-#---------------------------------------------------------------------------------
-$(BTELIB).a: $(BTEOBJ)
-#---------------------------------------------------------------------------------
-$(WIIUSELIB).a: $(WIIUSEOBJ)
-#---------------------------------------------------------------------------------
 
 .PHONY: libs wii cube install-headers install dist docs
 
@@ -317,15 +259,7 @@ install: wii cube install-headers
 	@cp -frv lib $(DESTDIR)$(DEVKITPRO)/libogc
 	@cp -frv LICENSE $(DESTDIR)$(DEVKITPRO)/libogc
 
-LIBRARIES	:=	$(OGCLIB).a  $(MODLIB).a $(MADLIB).a $(DBLIB).a \
-				$(TINYSMBLIB).a $(ASNDLIB).a $(AESNDLIB).a $(ISOLIB).a
-
-ifeq ($(PLATFORM),cube)
-LIBRARIES	+=	$(BBALIB).a
-endif
-ifeq ($(PLATFORM),wii)
-LIBRARIES	+=	$(BTELIB).a $(WIIUSELIB).a $(DILIB).a $(WIIKEYBLIB).a
-endif
+LIBRARIES	:=	$(OGCLIB).a 
 
 #---------------------------------------------------------------------------------
 libs: $(LIBRARIES)
