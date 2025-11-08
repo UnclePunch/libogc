@@ -1,6 +1,7 @@
 #ifndef RVL_SDK_OS_ARENA_H
 #define RVL_SDK_OS_ARENA_H
 #include "gctypes.h"
+#include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif

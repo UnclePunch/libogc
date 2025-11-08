@@ -50,7 +50,7 @@ s64 __OSTimeToSystemTime(s64 time);
 void OSTicksToCalendarTime(s64 time, OSCalendarTime* cal);
 s64 OSCalendarTimeToTicks(const OSCalendarTime* cal);
 
-#define OSSleepMilliseconds(msec) OSSleepTicks(OS_TICKS_TO_MSEC(msec))
+#define OSSleepMilliseconds(msec) OSSleepTicks(OS_MSEC_TO_TICKS(msec))
 
 #ifdef __cplusplus
 }
